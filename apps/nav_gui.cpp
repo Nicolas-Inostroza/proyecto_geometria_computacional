@@ -1,10 +1,10 @@
-// Interfaz interactiva (SFML 2.5/2.6).
+// Interfaz interactiva (SFML 3).
 //   Clic izquierdo         agregar obstáculo / quitar el obstáculo bajo el cursor
 //   Clic derecho           fijar destino
 //   Clic central o Ctrl+clic izquierdo   fijar posición del agente
 //   Espacio                iniciar / pausar el movimiento del agente
 //   + / -  (rueda)         radio de los nuevos obstáculos
-//   [ / ]                  peso lambda de la holgura en el costo
+//   { / }                  peso lambda de la holgura en el costo
 //   T  V  S                mostrar triangulación / mostrar Voronoi / suavizar ruta
 //   C  R  Esc              quitar obstáculos / recargar mapa / salir
 #include <SFML/Graphics.hpp>
@@ -46,7 +46,7 @@ void thickLine(sf::VertexArray& va, sf::Vector2f a, sf::Vector2f b, float w, sf:
     const float len = std::sqrt(d.x * d.x + d.y * d.y);
     if (len <= 0) return;
     const sf::Vector2f n(-d.y / len * w / 2, d.x / len * w / 2);
-    for (sf::Vector2f p : {a + n, b + n, b - n, a + n, b - n, a - n}) va.append(sf::Vertex(p, c));
+    for (sf::Vector2f p : {a + n, b + n, b - n, a + n, b - n, a - n}) va.append(sf::Vertex{p, c});
 }
 
 bool loadFont(sf::Font& font) {
@@ -61,7 +61,7 @@ bool loadFont(sf::Font& font) {
         "C:/Windows/Fonts/arial.ttf",
     };
     for (const char* path : candidates)
-        if (std::ifstream(path).good() && font.loadFromFile(path)) return true;
+        if (std::ifstream(path).good() && font.openFromFile(path)) return true;
     return false;
 }
 
@@ -71,9 +71,10 @@ public:
 
     void run() {
         sf::ContextSettings settings;
-        settings.antialiasingLevel = 4;
-        window_.create(sf::VideoMode(1280, 860), "Navegación urbana - CDT + Voronoi restringido + A*",
-                       sf::Style::Default, settings);
+        settings.antiAliasingLevel = 4;
+        const std::string title = "Navegación urbana - CDT + Voronoi restringido + A*";
+        window_.create(sf::VideoMode({1280u, 860u}), sf::String::fromUtf8(title.begin(), title.end()),
+                       sf::Style::Default, sf::State::Windowed, settings);
         window_.setFramerateLimit(60);
         hasFont_ = loadFont(font_);
         if (!hasFont_) std::cerr << "Aviso: no se encontró una fuente; la ayuda se muestra sólo en consola.\n";
@@ -81,8 +82,7 @@ public:
 
         sf::Clock clock;
         while (window_.isOpen()) {
-            sf::Event ev;
-            while (window_.pollEvent(ev)) handle(ev);
+            while (const std::optional<sf::Event> ev = window_.pollEvent()) handle(*ev);
             update(clock.restart().asSeconds());
             draw();
         }
@@ -126,28 +126,28 @@ private:
     }
 
     void handle(const sf::Event& ev) {
-        switch (ev.type) {
-        case sf::Event::Closed: window_.close(); break;
-        case sf::Event::Resized:
-            window_.setView(sf::View(sf::FloatRect(0, 0, ev.size.width, ev.size.height)));
-            view_.fit(nav_->boundary().bbox(), ev.size.width, ev.size.height);
-            break;
-        case sf::Event::MouseWheelScrolled:
-            obstacleRadius_ = std::max(0.5, obstacleRadius_ + (ev.mouseWheelScroll.delta > 0 ? 1.0 : -1.0));
-            break;
-        case sf::Event::MouseButtonPressed: {
-            const Point p = view_.toWorld(ev.mouseButton.x, ev.mouseButton.y);
-            const bool ctrl = sf::Keyboard::isKeyPressed(sf::Keyboard::LControl) ||
-                              sf::Keyboard::isKeyPressed(sf::Keyboard::RControl);
+        using Key = sf::Keyboard::Key;
+        using Button = sf::Mouse::Button;
+        if (ev.is<sf::Event::Closed>()) {
+            window_.close();
+        } else if (const auto* rs = ev.getIf<sf::Event::Resized>()) {
+            const sf::Vector2f size(static_cast<float>(rs->size.x), static_cast<float>(rs->size.y));
+            window_.setView(sf::View(sf::FloatRect({0.f, 0.f}, size)));
+            view_.fit(nav_->boundary().bbox(), rs->size.x, rs->size.y);
+        } else if (const auto* wh = ev.getIf<sf::Event::MouseWheelScrolled>()) {
+            obstacleRadius_ = std::max(0.5, obstacleRadius_ + (wh->delta > 0 ? 1.0 : -1.0));
+        } else if (const auto* mb = ev.getIf<sf::Event::MouseButtonPressed>()) {
+            const Point p = view_.toWorld(mb->position.x, mb->position.y);
+            const bool ctrl = sf::Keyboard::isKeyPressed(Key::LControl) ||
+                              sf::Keyboard::isKeyPressed(Key::RControl);
             std::string why;
-            if (ev.mouseButton.button == sf::Mouse::Middle ||
-                (ev.mouseButton.button == sf::Mouse::Left && ctrl)) {
+            if (mb->button == Button::Middle || (mb->button == Button::Left && ctrl)) {
                 if (nav_->isFree(p, &why)) { agent_ = p; replan("agente movido"); }
                 else status_ = "posición inválida: " + why;
-            } else if (ev.mouseButton.button == sf::Mouse::Right) {
+            } else if (mb->button == Button::Right) {
                 if (nav_->isFree(p, &why)) { goal_ = p; replan("nuevo destino"); }
                 else status_ = "destino inválido: " + why;
-            } else if (ev.mouseButton.button == sf::Mouse::Left) {
+            } else if (mb->button == Button::Left) {
                 const double tol = 4.0 / view_.scale;  // unos píxeles de tolerancia
                 if (auto id = nav_->obstacleAt(p, tol)) {
                     nav_->removeObstacle(*id);
@@ -158,39 +158,37 @@ private:
                     status_ = "no se agregó el obstáculo: " + why;
                 }
             }
-            break;
-        }
-        case sf::Event::KeyPressed:
-            switch (ev.key.code) {
-            case sf::Keyboard::Escape: window_.close(); break;
-            case sf::Keyboard::Space:
+        } else if (const auto* te = ev.getIf<sf::Event::TextEntered>()) {
+            // { y } se leen como texto para que funcionen con cualquier distribución de teclado.
+            if (te->unicode == U'{' || te->unicode == U'}') {
+                const double delta = te->unicode == U'{' ? -1.0 : 1.0;
+                nav_->setLambda(nav_->params().lambda + delta);
+                params_.lambda = nav_->params().lambda;
+                replan("lambda = " + std::to_string(params_.lambda));
+            }
+        } else if (const auto* kp = ev.getIf<sf::Event::KeyPressed>()) {
+            switch (kp->code) {
+            case Key::Escape: window_.close(); break;
+            case Key::Space:
                 if (path_.found) moving_ = !moving_;
                 break;
-            case sf::Keyboard::Add: case sf::Keyboard::Equal: obstacleRadius_ += 1.0; break;
-            case sf::Keyboard::Subtract: case sf::Keyboard::Hyphen:
+            case Key::Add: case Key::Equal: obstacleRadius_ += 1.0; break;
+            case Key::Subtract: case Key::Hyphen:
                 obstacleRadius_ = std::max(0.5, obstacleRadius_ - 1.0); break;
-            case sf::Keyboard::LBracket:
-                nav_->setLambda(nav_->params().lambda - 1.0); params_.lambda = nav_->params().lambda;
-                replan("lambda = " + std::to_string(params_.lambda)); break;
-            case sf::Keyboard::RBracket:
-                nav_->setLambda(nav_->params().lambda + 1.0); params_.lambda = nav_->params().lambda;
-                replan("lambda = " + std::to_string(params_.lambda)); break;
-            case sf::Keyboard::T: showTri_ = !showTri_; break;
-            case sf::Keyboard::V: showVoronoi_ = !showVoronoi_; break;
-            case sf::Keyboard::S:
+            case Key::T: showTri_ = !showTri_; break;
+            case Key::V: showVoronoi_ = !showVoronoi_; break;
+            case Key::S:
                 params_.smooth_path = !params_.smooth_path; nav_->setSmoothPath(params_.smooth_path);
                 replan(params_.smooth_path ? "suavizado activado" : "suavizado desactivado"); break;
-            case sf::Keyboard::C: nav_->clearObstacles(); replan("obstáculos eliminados"); break;
-            case sf::Keyboard::R:
+            case Key::C: nav_->clearObstacles(); replan("obstáculos eliminados"); break;
+            case Key::R:
                 try { reload(); } catch (const std::exception& e) { status_ = std::string("error: ") + e.what(); }
                 break;
-            case sf::Keyboard::P:
+            case Key::P:
                 nav::exportSvg("captura.svg", *nav_, &path_, agent_, goal_);
                 status_ = "estado exportado a captura.svg"; break;
             default: break;
             }
-            break;
-        default: break;
         }
     }
 
@@ -223,7 +221,7 @@ private:
         window_.clear(sf::Color(250, 250, 248));
         const nav::CDT& cdt = nav_->cdt();
 
-        sf::VertexArray tris(sf::Triangles);
+        sf::VertexArray tris(sf::PrimitiveType::Triangles);
         const sf::Color street(244, 241, 232), block(154, 163, 173);
         for (nav::Face_handle f : cdt.finite_face_handles()) {
             const Point c = CGAL::centroid(f->vertex(0)->point(), f->vertex(1)->point(), f->vertex(2)->point());
@@ -231,18 +229,18 @@ private:
             if (f->info().street) col = street;
             else if (nav_->boundary().bounded_side(c) == CGAL::ON_BOUNDED_SIDE) col = block;
             else continue;
-            for (int i = 0; i < 3; ++i) tris.append(sf::Vertex(view_.toScreen(f->vertex(i)->point()), col));
+            for (int i = 0; i < 3; ++i) tris.append(sf::Vertex{view_.toScreen(f->vertex(i)->point()), col});
         }
         window_.draw(tris);
 
-        sf::VertexArray lines(sf::Lines), thick(sf::Triangles);
+        sf::VertexArray lines(sf::PrimitiveType::Lines), thick(sf::PrimitiveType::Triangles);
         for (const auto& e : cdt.finite_edges()) {
             const nav::Segment s = cdt.segment(e);
             if (cdt.is_constrained(e))
                 thickLine(thick, view_.toScreen(s.source()), view_.toScreen(s.target()), 2.f, sf::Color(47, 54, 64));
             else if (showTri_) {
-                lines.append(sf::Vertex(view_.toScreen(s.source()), sf::Color(200, 194, 180)));
-                lines.append(sf::Vertex(view_.toScreen(s.target()), sf::Color(200, 194, 180)));
+                lines.append(sf::Vertex{view_.toScreen(s.source()), sf::Color(200, 194, 180)});
+                lines.append(sf::Vertex{view_.toScreen(s.target()), sf::Color(200, 194, 180)});
             }
         }
         if (showVoronoi_) {
@@ -253,7 +251,7 @@ private:
                 for (const auto& e : adj[u])
                     if (static_cast<int>(u) < e.to) {
                         for (const Point& p : {nodes[u].pos, e.portal, e.portal, nodes[e.to].pos})
-                            lines.append(sf::Vertex(view_.toScreen(p), blue));
+                            lines.append(sf::Vertex{view_.toScreen(p), blue});
                     }
         }
         window_.draw(lines);
@@ -264,7 +262,7 @@ private:
         for (const auto& o : nav_->obstacles()) {
             const float r = static_cast<float>(o.radius * view_.scale);
             sf::CircleShape c(r);
-            c.setOrigin(r, r);
+            c.setOrigin({r, r});
             c.setPosition(view_.toScreen(o.center));
             c.setFillColor(sf::Color(239, 68, 68, 140));
             c.setOutlineColor(sf::Color(153, 27, 27));
@@ -273,7 +271,7 @@ private:
         }
 
         if (path_.found) {
-            sf::VertexArray pathVa(sf::Triangles);
+            sf::VertexArray pathVa(sf::PrimitiveType::Triangles);
             for (size_t i = nextPoint_ > 0 ? nextPoint_ - 1 : 0; i + 1 < path_.points.size(); ++i)
                 thickLine(pathVa, view_.toScreen(path_.points[i]), view_.toScreen(path_.points[i + 1]), 4.f,
                           sf::Color(22, 163, 74));
@@ -281,7 +279,7 @@ private:
         }
         auto dot = [&](const Point& p, float r, sf::Color col) {
             sf::CircleShape c(r);
-            c.setOrigin(r, r);
+            c.setOrigin({r, r});
             c.setPosition(view_.toScreen(p));
             c.setFillColor(col);
             c.setOutlineColor(sf::Color::White);
@@ -296,8 +294,8 @@ private:
         const sf::Vector2i mp = sf::Mouse::getPosition(window_);
         const float pr = static_cast<float>(obstacleRadius_ * view_.scale);
         sf::CircleShape preview(pr);
-        preview.setOrigin(pr, pr);
-        preview.setPosition(static_cast<float>(mp.x), static_cast<float>(mp.y));
+        preview.setOrigin({pr, pr});
+        preview.setPosition({static_cast<float>(mp.x), static_cast<float>(mp.y)});
         preview.setFillColor(sf::Color::Transparent);
         preview.setOutlineColor(sf::Color(239, 68, 68, 120));
         preview.setOutlineThickness(1.f);
@@ -311,16 +309,16 @@ private:
                << " vért., " << st.street_faces << " triáng. de calle   Voronoi: " << st.nodes << " nodos, "
                << st.edges << " aristas, " << st.blocked_portals << " pasos cerrados\n"
                << "Izq: obstáculo +/-   Der: destino   Centro/Ctrl+Izq: agente   Espacio: mover   "
-                  "+/- rueda: radio   [ ]: lambda   T/V/S: capas/suavizar   C: limpiar   R: recargar   P: SVG";
+                  "+/- rueda: radio   { }: lambda   T/V/S: capas/suavizar   C: limpiar   R: recargar   P: SVG";
             const std::string hudText = os.str();
-            sf::Text hud(sf::String::fromUtf8(hudText.begin(), hudText.end()), font_, 14);
+            sf::Text hud(font_, sf::String::fromUtf8(hudText.begin(), hudText.end()), 14);
             hud.setFillColor(sf::Color(30, 30, 30));
-            hud.setPosition(12.f, 8.f);
+            hud.setPosition({12.f, 8.f});
             window_.draw(hud);
             const std::string s = status_;
-            sf::Text st2(sf::String::fromUtf8(s.begin(), s.end()), font_, 15);
+            sf::Text st2(font_, sf::String::fromUtf8(s.begin(), s.end()), 15);
             st2.setFillColor(path_.found ? sf::Color(21, 128, 61) : sf::Color(185, 28, 28));
-            st2.setPosition(12.f, 46.f);
+            st2.setPosition({12.f, 46.f});
             window_.draw(st2);
         }
         window_.display();

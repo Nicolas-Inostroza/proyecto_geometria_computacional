@@ -21,13 +21,13 @@ target_link_libraries(navcore PUBLIC CGAL::CGAL)
 add_executable(nav_cli apps/nav_cli.cpp)
 target_link_libraries(nav_cli PRIVATE navcore)
 
-# Interfaz interactiva (opcional: requiere SFML 2.5 o 2.6)
-find_package(SFML 2.5 COMPONENTS graphics window system QUIET)
+# Interfaz interactiva (opcional: requiere SFML 3)
+find_package(SFML 3 COMPONENTS Graphics Window System QUIET)
 if(SFML_FOUND)
   add_executable(nav_gui apps/nav_gui.cpp)
-  target_link_libraries(nav_gui PRIVATE navcore sfml-graphics sfml-window sfml-system)
+  target_link_libraries(nav_gui PRIVATE navcore SFML::Graphics SFML::Window SFML::System)
 else()
-  message(WARNING "SFML 2.x no encontrado: sólo se compilan nav_cli y las pruebas.")
+  message(WARNING "SFML 3 no encontrado: sólo se compilan nav_cli y las pruebas.")
 endif()
 
 # Pruebas

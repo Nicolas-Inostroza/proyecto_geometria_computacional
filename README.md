@@ -32,13 +32,13 @@ data/     ciudad_ejemplo.txt  escenario_bloqueo.txt
 
 * Compilador C++17 y CMake ≥ 3.16
 * CGAL ≥ 5.0 (sólo cabeceras; trae Boost, GMP y MPFR como dependencias)
-* SFML 2.5 o 2.6 (opcional: sólo para `nav_gui`; SFML 3 tiene otra API y no está soportada)
+* SFML 3 (opcional: sólo para `nav_gui`; SFML 2.x ya no está soportada)
 
 ```bash
 # Ubuntu / Debian
 sudo apt install build-essential cmake libcgal-dev libsfml-dev
 # macOS (Homebrew)
-brew install cmake cgal sfml@2
+brew install cmake cgal sfml
 # Windows: vcpkg install cgal sfml  y pasar -DCMAKE_TOOLCHAIN_FILE=.../vcpkg.cmake
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -61,7 +61,7 @@ ctest --test-dir build --output-on-failure
 | Mover el agente a un punto | clic central o Ctrl + clic izquierdo |
 | Iniciar / pausar el movimiento del agente | Espacio |
 | Radio de los nuevos obstáculos | `+` / `-` o rueda del mouse |
-| Peso λ de la holgura en el costo | `[` / `]` |
+| Peso λ de la holgura en el costo | `{` / `}` |
 | Mostrar triangulación / Voronoi, suavizar ruta | `T` / `V` / `S` |
 | Quitar todos los obstáculos, recargar el mapa | `C` / `R` |
 | Exportar la vista a `captura.svg` | `P` |
