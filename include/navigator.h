@@ -143,6 +143,8 @@ private:
     Portal computePortal(Face_handle f, int i) const;
     std::pair<Point, double> bestPointInFace(Face_handle f) const;
     double clearanceInFace(const Point& p, Face_handle f) const;
+    double segmentClearanceInFace(const Point& p, const Point& q, Face_handle f) const;
+    bool isOpenPortal(Face_handle f, int i) const;
     Face_handle locateStreetFace(const Point& p) const;
     double edgeCost(double length, double clearance) const;
     std::vector<Point> smooth(const std::vector<Point>& pts) const;

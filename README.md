@@ -154,3 +154,7 @@ Cada ruta se recorre en pasos de 0.25 m para comprobar que nunca entra a una man
   no el ancho al atravesar el interior de cada triángulo. En casos extremos, con obstáculos muy grandes
   junto a triángulos muy pequeños, la holgura real puede ser algo menor que la estimada.
 * Los obstáculos son discos. Un obstáculo poligonal se puede aproximar con varios discos.
+* Hay un solo nodo por triángulo, y debe llegar en línea recta a todas sus salidas sin acercarse a un
+  obstáculo. Con un obstáculo muy grande en un cruce puede no existir tal punto aunque el agente quepa:
+  en un cruce de 20 m, un obstáculo de radio 10 deja 4.1 m junto a cada esquina, pero la ruta lo rodea
+  (criterio conservador).

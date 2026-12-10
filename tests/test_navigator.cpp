@@ -136,6 +136,28 @@ int main() {
         CHECK(narrowed.length < before.length + 20);
     });
 
+    run("obstáculo grande en un cruce: pasa por el costado si cabe", [] {
+        // Cruce x = 400..420, y = 80..100: las esquinas están a 14.14 m del centro (410, 90).
+        const Point s(410, 50), g(410, 130);
+        nav::Navigator n(sampleCity());
+        auto open = n.findPath(s, g);
+        checkPathValid(n, open);
+
+        // r = 8 deja 6.1 m junto a cada esquina: el agente (2 m de ancho) cruza.
+        auto id = n.addObstacle(Point(410, 90), 8);
+        CHECK(id.has_value());
+        auto side = n.findPath(s, g);
+        checkPathValid(n, side);
+        CHECK(side.length < open.length + 40);
+
+        // r = 13.5 cierra el cruce: hay que rodear manzanas.
+        n.removeObstacle(*id);
+        CHECK(n.addObstacle(Point(410, 90), 13.5).has_value());
+        auto closed = n.findPath(s, g);
+        checkPathValid(n, closed);
+        CHECK(closed.length > open.length + 100);
+    });
+
     run("sin ruta cuando el destino queda encerrado", [] {
         nav::Navigator n(sampleCity());
         // Encierra la esquina inferior izquierda (0..20 x 0..20) con dos obstáculos.

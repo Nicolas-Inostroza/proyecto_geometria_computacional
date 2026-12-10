@@ -301,6 +301,27 @@ double Navigator::clearanceInFace(const Point& p, Face_handle f) const {
     return c;
 }
 
+double Navigator::segmentClearanceInFace(const Point& p, const Point& q, Face_handle f) const {
+    // Distancia mínima del tramo recto pq a los obstáculos ubicados en las esquinas de la cara.
+    // Aunque ambos extremos tengan holgura, la recta entre ellos puede rozar un obstáculo grande.
+    double c = kInf;
+    const Segment pq(p, q);
+    for (int i = 0; i < 3; ++i) {
+        Vertex_handle v = f->vertex(i);
+        if (v->info().obstacle_id < 0) continue;
+        const double d = (p == q) ? dist(p, v->point()) : std::sqrt(CGAL::squared_distance(pq, v->point()));
+        c = std::min(c, d - v->info().radius);
+    }
+    return c;
+}
+
+bool Navigator::isOpenPortal(Face_handle f, int i) const {
+    if (f->is_constrained(i)) return false;
+    Face_handle g = f->neighbor(i);
+    if (cdt_.is_infinite(g) || !g->info().street) return false;
+    return computePortal(f, i).ok;
+}
+
 std::pair<Point, double> Navigator::bestPointInFace(Face_handle f) const {
     // Vértice de Voronoi = circuncentro del triángulo. En triángulos obtusos cae fuera (y podría
     // estar al otro lado de un muro), así que se usa el candidato interior con mayor holgura.
@@ -328,10 +349,24 @@ std::pair<Point, double> Navigator::bestPointInFace(Face_handle f) const {
         candidates.emplace_back((a * p0.x() + b * p1.x() + c * p2.x()) / sum,
                                 (a * p0.y() + b * p1.y() + c * p2.y()) / sum);  // incentro
 
+    // Cada portal abierto, desplazado un 2% hacia el interior: está en el centro de un hueco libre,
+    // así que tiene holgura aunque un obstáculo grande en una esquina tape el centro del triángulo.
+    const Point g = CGAL::centroid(p0, p1, p2);
+    std::vector<Point> openPortals;
+    for (int i = 0; i < 3; ++i) {
+        if (!isOpenPortal(f, i)) continue;
+        const Point q = computePortal(f, i).point;
+        openPortals.push_back(q);
+        candidates.emplace_back(q.x() + 0.02 * (g.x() - q.x()), q.y() + 0.02 * (g.y() - q.y()));
+    }
+
+    // Puntaje: la peor holgura entre el punto y sus rectas hacia cada portal abierto. Así el nodo
+    // elegido puede llegar a todas las salidas de la cara sin cruzar un obstáculo.
     Point best = candidates.front();
     double bestC = -kInf;
     for (const auto& p : candidates) {
-        const double cl = clearanceInFace(p, f);
+        double cl = clearanceInFace(p, f);
+        for (const Point& q : openPortals) cl = std::min(cl, segmentClearanceInFace(p, q, f));
         if (cl > bestC) {
             bestC = cl;
             best = p;
@@ -378,8 +413,12 @@ void Navigator::buildGraph() {
                 continue;
             }
             if (nodes_[u].blocked || nodes_[v].blocked) continue;
+            // Los dos tramos rectos (nodo -> portal -> nodo) no deben acercarse a un obstáculo.
+            const double segClr = std::min(segmentClearanceInFace(nodes_[u].pos, P.point, f),
+                                           segmentClearanceInFace(P.point, nodes_[v].pos, g));
+            if (segClr < params_.agent_radius) continue;
             const double len = dist(nodes_[u].pos, P.point) + dist(P.point, nodes_[v].pos);
-            const double clr = std::min({P.clearance, nodes_[u].clearance, nodes_[v].clearance});
+            const double clr = std::min({P.clearance, nodes_[u].clearance, nodes_[v].clearance, segClr});
             const double cost = edgeCost(len, clr);
             adj_[u].push_back(GraphEdge{v, P.point, len, clr, cost});
             adj_[v].push_back(GraphEdge{static_cast<int>(u), P.point, len, clr, cost});
@@ -474,8 +513,11 @@ PathResult Navigator::findPath(const Point& start, const Point& goal) {
         std::vector<Link> links;
         const int own = f->info().node;
         if (own >= 0 && !nodes_[own].blocked) {
-            const double clr = std::min(cp, nodes_[own].clearance);
-            links.push_back({own, false, Point(), edgeCost(dist(p, nodes_[own].pos), clr), clr});
+            const double segClr = segmentClearanceInFace(p, nodes_[own].pos, f);
+            if (segClr >= params_.agent_radius) {
+                const double clr = std::min({cp, nodes_[own].clearance, segClr});
+                links.push_back({own, false, Point(), edgeCost(dist(p, nodes_[own].pos), clr), clr});
+            }
         }
         for (int i = 0; i < 3; ++i) {
             if (f->is_constrained(i)) continue;
@@ -485,7 +527,10 @@ PathResult Navigator::findPath(const Point& start, const Point& goal) {
             if (v < 0 || nodes_[v].blocked) continue;
             const Portal P = computePortal(f, i);
             if (!P.ok) continue;
-            const double clr = std::min({cp, P.clearance, nodes_[v].clearance});
+            const double segClr =
+                std::min(segmentClearanceInFace(p, P.point, f), segmentClearanceInFace(P.point, nodes_[v].pos, g));
+            if (segClr < params_.agent_radius) continue;
+            const double clr = std::min({cp, P.clearance, nodes_[v].clearance, segClr});
             const double len = dist(p, P.point) + dist(P.point, nodes_[v].pos);
             links.push_back({v, true, P.point, edgeCost(len, clr), clr});
         }
